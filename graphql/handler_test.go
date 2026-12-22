@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -39,4 +41,18 @@ func TestHandler_htmlIfNotJson(t *testing.T) {
 	handler.ServeHTTP(recorder, req)
 
 	require.Contains(t, recorder.Body.String(), "Traggo Playground")
+}
+
+func TestHandler_rejectsOversizedQuery(t *testing.T) {
+	handler := Handler("/graphql", NewResolver(nil, 4, model.Version{}), NewDirective())
+	query := "{" + strings.Repeat(" a:version{name}", 5000) + " }"
+	body, err := json.Marshal(map[string]string{"query": query})
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest("POST", "/graphql", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(recorder, request)
+
+	require.Contains(t, recorder.Body.String(), "token limit")
 }

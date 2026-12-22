@@ -4,24 +4,40 @@ import (
 	"net/http"
 	"strings"
 
+	gqlserver "github.com/99designs/gqlgen/graphql/handler"
+	"github.com/99designs/gqlgen/graphql/handler/extension"
+	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/handler"
 	"github.com/traggo/server/generated/gqlschema"
 	"github.com/traggo/server/logger"
 )
 
+// Limits against requests which repeat a field thousands of times.
+const (
+	maxBodyBytes = 1 << 20
+	maxTokens    = 5000
+)
+
 // Handler combines graphql handler and playground handler.
 func Handler(endpoint string, resolvers gqlschema.ResolverRoot, directives gqlschema.DirectiveRoot) http.HandlerFunc {
-	gqlHandler := handler.GraphQL(gqlschema.NewExecutableSchema(gqlschema.Config{
+	server := gqlserver.New(gqlschema.NewExecutableSchema(gqlschema.Config{
 		Resolvers:  resolvers,
 		Directives: directives,
-	}), handler.RequestMiddleware(logger.GQLLog()))
+	}))
+	server.AddTransport(transport.Options{})
+	server.AddTransport(transport.GET{})
+	server.AddTransport(transport.POST{})
+	server.Use(extension.Introspection{})
+	server.AroundResponses(logger.GQLLog())
+	server.SetParserTokenLimit(maxTokens)
 	playground := handler.Playground("Traggo Playground", endpoint)
 
 	return func(writer http.ResponseWriter, request *http.Request) {
 		if acceptHTMLAndNotJSON(request) {
 			playground.ServeHTTP(writer, request)
 		} else {
-			gqlHandler.ServeHTTP(writer, request)
+			request.Body = http.MaxBytesReader(writer, request.Body, maxBodyBytes)
+			server.ServeHTTP(writer, request)
 		}
 	}
 }
